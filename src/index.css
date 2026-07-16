@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  /* Sidebar tokens from the Figma design system
+     (🟣 Composites — Design system, base/sidebar-*) */
+  --color-sidebar: #fafafa;
+  --color-sidebar-foreground: #0a0a0a;
+  --color-sidebar-accent: #f5f5f5;
+  --color-sidebar-accent-foreground: #171717;
+  --color-sidebar-border: #e5e5e5;
+  --color-sidebar-card-border: #ededed;
+
+  /* shadow/lg from the design system */
+  --shadow-sidebar: 0 10px 15px -3px rgba(0, 0, 0, 0.1),
+    0 4px 6px -2px rgba(0, 0, 0, 0.05);
+
+  /* Semantic tokens (shadcn-style) — single source for themes/white-label */
+  --color-background: #ffffff;
+  --color-foreground: #18181b;
+  --color-muted: #f4f4f5;
+  --color-muted-foreground: #71717a;
+  --color-border-token: #e4e4e7;
+  --color-input-token: #e4e4e7;
+  --color-primary: #18181b;
+  --color-primary-foreground: #fafafa;
+  --color-secondary: #f4f4f5;
+  --color-secondary-foreground: #18181b;
+  --color-accent: #f4f4f5;
+  --color-accent-foreground: #18181b;
+  --color-destructive: #ef4444;
+  --color-success: #16a34a;
+  --color-ring: #18181b;
+
+  /* Analytics chart series — single indigo tone shared across all metrics. */
+  --color-chart-installs: #a5b4fc;
+  --color-chart-revenue: #a5b4fc;
+  --color-chart-arppu: #a5b4fc;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+@keyframes chart-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes chart-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+body {
+  /* Same as the sidebar card (base/sidebar-background) */
+  @apply bg-sidebar text-gray-900 antialiased;
+}
