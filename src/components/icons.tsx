@@ -199,6 +199,15 @@ export function XIcon(props: IconProps) {
   );
 }
 
+/** lucide menu (mobile nav toggle) */
+export function MenuIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M2.67 4h10.66M2.67 8h10.66M2.67 12h10.66" />
+    </svg>
+  );
+}
+
 /** lucide upload (primary action / dropzone) */
 export function UploadIcon(props: IconProps) {
   return (
@@ -347,6 +356,25 @@ export function TrashIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
       <path d="M2 4h12M12.67 4v9.33A1.33 1.33 0 0 1 11.33 14.67H4.67A1.33 1.33 0 0 1 3.33 13.33V4m2 0V2.67A1.33 1.33 0 0 1 6.67 1.33h2.66A1.33 1.33 0 0 1 10.67 2.67V4M6.67 7.33v4M9.33 7.33v4" />
+    </svg>
+  );
+}
+
+/** lucide external-link (open docs / domain in a new tab) */
+export function ExternalLinkIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M6.67 2.67H3.33A1.33 1.33 0 0 0 2 4v8.67a1.33 1.33 0 0 0 1.33 1.33H12a1.33 1.33 0 0 0 1.33-1.33V9.33M9.33 2h4.67v4.67M6.67 9.33 14 2" />
+    </svg>
+  );
+}
+
+/** lucide info (status detail / help) */
+export function InfoIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="8" cy="8" r="6.67" />
+      <path d="M8 10.67V7.33M8 5.33h.01" />
     </svg>
   );
 }

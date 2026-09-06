@@ -1,0 +1,859 @@
+{
+  "info": {
+    "_postman_id": "8e1e2a03-28c5-42d0-8ca9-ecc39634ee40",
+    "name": "App Distribution Manager - App Direct",
+    "description": "Requests for the App Direct build-upload flow: request an upload URL, upload the APK to S3, get its download URL, confirm the upload to trigger processing, list builds for the Builds table, approve a build, deactivate a build, manage testers (list, add, remove), list active test releases, create test releases, manage testers on a release, get test release detail, mark a test release as failed, list public releases, and create public releases.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "49384075",
+    "_collection_link": "https://go.postman.co/collection/49384075-8e1e2a03-28c5-42d0-8ca9-ecc39634ee40?source=collection_link"
+  },
+  "item": [
+    {
+      "name": "Request APK Upload URL",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "    const body = pm.response.json();",
+              "    pm.collectionVariables.set('buildId', body.buildId);",
+              "    pm.collectionVariables.set('uploadUrl', body.uploadUrl);",
+              "    if (pm.environment) {",
+              "        pm.environment.set('buildId', body.buildId);",
+              "        pm.environment.set('uploadUrl', body.uploadUrl);",
+              "    }",
+              "    console.log('buildId set to', body.buildId);",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"publisherId\": \"{{publisherId}}\",\n  \"platform\": \"{{platform}}\",\n  \"changelog\": \"Optional — surfaced to Appcharge reviewer\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/new-build",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "new-build"
+          ]
+        },
+        "description": "Creates a distributions DB record and returns a presigned S3 PUT URL for the APK. versionCode/versionName remain null until the SQS-triggered processing Lambda extracts them. No SQS message is sent at this stage.\n\nExample response:\n```json\n{\n  \"buildId\": \"507f1f77bcf86cd799439011\",\n  \"uploadUrl\": \"https://release-distribution-staging.s3.amazonaws.com/...\",\n  \"createdAt\": \"2026-08-05T13:10:59.207Z\"\n}\n```"
+      },
+      "response": []
+    },
+    {
+      "name": "Upload APK to S3",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/vnd.android.package-archive"
+          }
+        ],
+        "body": {
+          "mode": "file",
+          "file": {}
+        },
+        "url": {
+          "raw": "{{uploadUrl}}",
+          "host": [
+            "{{uploadUrl}}"
+          ]
+        },
+        "description": "Uploads the APK binary directly to S3 using the presigned URL returned by 'Request APK Upload URL'. This request bypasses the App Distribution Manager API entirely — it goes straight to S3.\n\n{{uploadUrl}} is auto-filled by the 'Request APK Upload URL' request's test script — run that request first, then just pick the APK file in the Body tab here (Postman cannot script file selection) and send. A successful upload returns 200 OK from S3."
+      },
+      "response": []
+    },
+    {
+      "name": "Register Build (Complete Upload)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"buildId\": \"{{buildId}}\",\n  \"publisherId\": \"{{publisherId}}\",\n  \"platform\": \"{{platform}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/upload-complete",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "upload-complete"
+          ]
+        },
+        "description": "Called after a successful S3 PUT (200 OK on the presigned URL). Validates the build record and moves the build to 'pending_extraction'. SQS enqueue is not wired up yet (TODO) — the intended message body is logged server-side instead of being sent.\n\nExample success response:\n```json\n{\n  \"id\": \"507f1f77bcf86cd799439011\",\n  \"status\": \"pending_extraction\",\n  \"updatedAt\": \"2026-08-05T13:15:00.207Z\"\n}\n```\n\nExample error response (the download presigned URL could not be generated — build moves to 'extraction_failed' and the S3 object is removed):\n```json\n{\n  \"error\": {\n    \"code\": \"extraction_failed\",\n    \"message\": \"The extraction build is failed\",\n    \"details\": null\n  }\n}\n```"
+      },
+      "response": []
+    },
+    {
+      "name": "Get Download URL",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/builds/{{buildId}}/download-url?publisherId={{publisherId}}&platform={{platform}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "builds",
+            "{{buildId}}",
+            "download-url"
+          ],
+          "query": [
+            {
+              "key": "publisherId",
+              "value": "{{publisherId}}"
+            },
+            {
+              "key": "platform",
+              "value": "{{platform}}"
+            }
+          ]
+        },
+        "description": "Returns a presigned S3 GET URL (time-limited, 1 hour) for a build's APK, built from the same {bucket}/{publisherId}/{platform}/{buildId}.apk key used everywhere else in App Direct. Validates that a build record exists for that buildId + publisherId + platform combination (404 if not) before signing the URL.\n\nThis reuses the same internal S3 presigner (`AppDirectService.getDownloadPresignedUrl`, backed by `@aws-sdk/s3-request-presigner`) already used for the presigned PUT in 'Request APK Upload URL' and for the presigned GET generated internally during the SQS handoff — so it only depends on the AWS credentials already configured for S3 access (no CloudFront/CDN config required). It works against a private bucket without requiring any public bucket policy, at the cost of expiring after 1 hour rather than being a permanent public link.\n\nExample response:\n```json\n{\n  \"downloadUrl\": \"https://release-distribution-staging.s3.us-east-1.amazonaws.com/67e146348787ea2908a7124d/android/507f1f77bcf86cd799439011.apk?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=...&X-Amz-Date=...&X-Amz-Expires=3600&X-Amz-Signature=...&X-Amz-SignedHeaders=host\"\n}\n```"
+      },
+      "response": []
+    },
+    {
+      "name": "Call To Lambda",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"bucketName\": \"release-distribution-staging\",\n  \"publisherId\": \"{{publisherId}}\",\n  \"fileName\": \"{{buildId}}.apk\",\n  \"platform\": \"{{platform}}\",\n  \"signedUrl\": \"https://release-distribution-staging.s3.us-east-1.amazonaws.com/{{publisherId}}/{{platform}}/{{buildId}}.apk?X-Amz-...\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{lambdaUrl}}",
+          "host": [
+            "{{lambdaUrl}}"
+          ]
+        },
+        "description": "Reference only — not wired up to a live endpoint yet. This documents the exact payload `AppDirectService.completeUpload` already builds internally (see the `// TODO: add SQS to here` log in `src/appDirect/app-direct.service.ts`) so it's ready to send as soon as a real target exists.\n\nField naming matches the current code and `docs/app-direct-server-spec.md` (§ Register Build → Server actions): `bucketName`, not `bucket`. All fields except `bucketName` are fully dynamic per build — `publisherId`/`platform` come from the build record, `fileName` is `{buildId}.apk`, and `signedUrl` is freshly presigned (1 hour) via the same `getDownloadPresignedUrl` helper used by 'Get Download URL'.\n\nStill unresolved before this can be a real outbound call from the server (see open questions raised in chat):\n- Delivery mechanism: the spec says SQS → Lambda (async); this request's name implies a direct synchronous HTTP call to a Lambda URL/API Gateway instead. Not yet decided.\n- The actual target URL (`{{lambdaUrl}}` is a placeholder — set it in your environment to test manually against a real Lambda Function URL).\n\nSet `{{lambdaUrl}}` as a collection/environment variable to try this against a real endpoint."
+      },
+      "response": []
+    },
+    {
+      "name": "Get Builds",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/builds?publisherId={{publisherId}}&page=1&limit=20&sortBy=versionCode&sortOrder=desc",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "builds"
+          ],
+          "query": [
+            {
+              "key": "publisherId",
+              "value": "{{publisherId}}"
+            },
+            {
+              "key": "page",
+              "value": "1"
+            },
+            {
+              "key": "limit",
+              "value": "20"
+            },
+            {
+              "key": "sortBy",
+              "value": "versionCode"
+            },
+            {
+              "key": "sortOrder",
+              "value": "desc"
+            }
+          ]
+        },
+        "description": "Loads the publisher's builds for the Builds table, with pagination and sorting.\n\nQuery params:\n- publisherId (string, required): publisher scope.\n- page (integer, optional, default 1)\n- limit (integer, optional, default 20, max 100)\n- sortBy (string, optional, default 'versionCode'; also accepts 'createdAt')\n- sortOrder (string, optional, default 'desc'; also accepts 'asc')\n\nEach item is the full build document (includes buildId/_id, applicationId, versionCode, versionName, platform, status, isAppchargeApproved, changelog, publicRelease, createdAt, updatedAt). Note: 'status' reflects the values this API actually sets today ('processing', 'pending_extraction', 'extraction_failed', 'ready_for_testing') — the public-release lifecycle (e.g. a 'FULL_RELEASE_ACTIVE'-style status) is not implemented yet.\n\nExample response:\n```json\n{\n  \"items\": [\n    {\n      \"_id\": \"507f1f77bcf86cd799439011\",\n      \"publisherId\": \"67e146348787ea2908a7124d\",\n      \"applicationId\": null,\n      \"versionCode\": null,\n      \"versionName\": null,\n      \"platform\": \"android\",\n      \"status\": \"pending_extraction\",\n      \"isAppchargeApproved\": false,\n      \"changelog\": null,\n      \"publicRelease\": null,\n      \"createdAt\": \"2026-06-01T10:00:00.000Z\",\n      \"updatedAt\": \"2026-06-01T10:05:00.000Z\"\n    }\n  ],\n  \"pagination\": { \"page\": 1, \"limit\": 20, \"totalItems\": 1, \"totalPages\": 1 }\n}\n```"
+      },
+      "response": []
+    },
+    {
+      "name": "Approve Build",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"buildId\": \"{{buildId}}\",\n  \"publisherId\": \"{{publisherId}}\",\n  \"platform\": \"{{platform}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/builds/approve",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "builds",
+            "approve"
+          ]
+        },
+        "description": "Moves a build from 'pending_extraction' to 'ready_for_testing' and persists it in the 'builds' collection. The update is scoped to that exact buildId + publisherId + platform — only that one build, for that one publisher, is changed.\n\nOnly allowed from status 'pending_extraction'. Rejected with 409 INVALID_BUILD_STATUS from any other status ('processing', 'extraction_failed', or an already-approved 'ready_for_testing').\n\nNote: the design doc describes this transition as 'Pending Review' → 'Ready for Testing', but there is currently no code path that sets a build to a 'pending_review' status (that would be set by the APK-extraction Lambda, which is not wired up yet — see 'Register Build (Complete Upload)'). Until that pipeline exists, 'pending_extraction' is treated as the awaiting-review state. 'versionCode' in the response is whatever is already stored on the build (currently null for every build, since nothing extracts it yet) — this endpoint does not assign it.\n\nExample success response:\n```json\n{\n  \"versionCode\": null,\n  \"status\": \"ready_for_testing\"\n}\n```\n\nExample error response:\n```json\n{\n  \"error\": {\n    \"code\": \"INVALID_BUILD_STATUS\",\n    \"message\": \"Build cannot be approved from status 'processing'.\",\n    \"details\": null\n  }\n}\n```"
+      },
+      "response": []
+    },
+    {
+      "name": "Deactivate Build",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"currentStatus\": \"{{buildCurrentStatus}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/builds/{{buildId}}/deactivate?publisherId={{publisherId}}&platform={{platform}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "builds",
+            "{{buildId}}",
+            "deactivate"
+          ],
+          "query": [
+            {
+              "key": "publisherId",
+              "value": "{{publisherId}}"
+            },
+            {
+              "key": "platform",
+              "value": "{{platform}}"
+            }
+          ]
+        },
+        "description": "Deactivates a build in the `builds` collection. When the build is in `testing_active`, also deactivates the linked test release in `test_releases` (matched by `buildId`).\n\n**Type:** Proposed Server API\n\n**Path - endpoint**\n\n`PUT /app-direct/builds/{buildId}/deactivate`\n\n**Path Params**\n\n| Parameter | Type   | Required | Description                       |\n| --------- | ------ | -------- | --------------------------------- |\n| buildId   | String | Yes      | Build identifier (Mongo ObjectId) |\n\n**Query Params**\n\n| Parameter   | Type   | Required | Description     |\n| ----------- | ------ | -------- | --------------- |\n| publisherId | String | Yes      | Publisher scope |\n| platform    | String | Yes      | e.g. `android`  |\n\n**Request Body**\n\n```json\n{\n  \"currentStatus\": \"testing_active\"\n}\n```\n\nSet `{{buildCurrentStatus}}` to the status shown on the build row from `GET /app-direct/builds` (optimistic lock).\n\n**Allowed `currentStatus` values:** `processing`, `pending_review`, `ready_for_testing`, `testing_active`, `deactivated` (idempotent — returns 200 with no writes).\n\n**Blocked `currentStatus` values:** `testing_failed`, `release_active`, `review_failed`, `extraction_failed`, `pending_extraction`, `replaced`.\n\n**Example success response:**\n```json\n{\n  \"buildId\": \"507f1f77bcf86cd799439011\",\n  \"versionCode\": 1000003,\n  \"status\": \"deactivated\",\n  \"testReleaseStatus\": \"deactivated\"\n}\n```\n\n`testReleaseStatus` is `deactivated` only when an active test release was found and updated; otherwise `null`.\n\n**Error responses:**\n\n| HTTP | Code | Condition |\n| ---- | ---- | --------- |\n| 404 | *(Nest default)* | No build for `buildId + publisherId + platform` |\n| 409 | `INVALID_BUILD_STATUS` | Status is blocked, or `currentStatus` does not match stored status |\n\nExample **409**:\n```json\n{\n  \"error\": {\n    \"code\": \"INVALID_BUILD_STATUS\",\n    \"message\": \"Build cannot be deactivated from status 'release_active'.\",\n    \"details\": null\n  }\n}\n```\n\n**Prerequisites:** run 'Get Builds' to obtain `buildId` (`_id`) and the current `status` for the row. Use the same `{{buildId}}` variable set by 'Request APK Upload URL', or copy `_id` from a list item."
+      },
+      "response": []
+    },
+    {
+      "name": "Get Testers",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/testers?publisherId={{publisherId}}&page=1&limit=10",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "testers"
+          ],
+          "query": [
+            {
+              "key": "publisherId",
+              "value": "{{publisherId}}"
+            },
+            {
+              "key": "search",
+              "value": "player",
+              "disabled": true
+            },
+            {
+              "key": "page",
+              "value": "1"
+            },
+            {
+              "key": "limit",
+              "value": "10"
+            }
+          ]
+        },
+        "description": "Loads the publisher's testers for the Testers table, with search and pagination. Reads directly from the 'testers' collection in MongoDB.\n\nQuery params:\n- publisherId (string, required): publisher scope.\n- search (string, optional): case-insensitive substring match against 'customerId'.\n- page (integer, optional, default 1)\n- limit (integer, optional, default 10, max 100)\n\nEach item is the full tester document as stored (_id, publisherId, customerId, addedAt, updatedAt). Note: the tester document itself has no 'currentVersionCode' or 'status' field — per-release install status lives on 'test_releases.testers[]' (not implemented yet), not on the tester record. Those two fields cannot be included here until that collection/join exists.\n\nExample response:\n```json\n{\n  \"items\": [\n    {\n      \"_id\": \"674b2c3d4e5f67890123456\",\n      \"publisherId\": \"67e146348787ea2908a7124d\",\n      \"customerId\": \"player_001\",\n      \"addedAt\": \"2026-08-01T08:00:00.000Z\",\n      \"updatedAt\": \"2026-08-04T10:00:00.000Z\"\n    }\n  ],\n  \"pagination\": { \"page\": 1, \"limit\": 10, \"totalItems\": 4, \"totalPages\": 1 }\n}\n```"
+      },
+      "response": []
+    },
+    {
+      "name": "Add Tester",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"publisherId\": \"{{publisherId}}\",\n  \"customerId\": \"{{customerId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/add-tester",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "add-tester"
+          ]
+        },
+        "description": "Adds a new tester by customerId, persisted in the 'testers' collection.\n\nNote: the design doc's request body only shows `{ \"customerId\": ... }` — 'publisherId' was added here since there's no auth/token context in this API yet to derive it from, consistent with every other App Direct endpoint requiring it explicitly.\n\nBusiness Rule: the same customerId cannot be added twice for the same publisher — enforced with a unique index on (publisherId, customerId), not just a pre-check, so it holds under concurrent requests.\n\n'currentVersionCode' and 'status' in the response are always null for a brand-new tester (a tester has no per-release status until assigned to a test release) — they are not stored on the tester document itself (see 'Get Testers').\n\nExample success response:\n```json\n{\n  \"customerId\": \"player_005\",\n  \"currentVersionCode\": null,\n  \"status\": null,\n  \"createdAt\": \"2026-08-05T13:10:59.207Z\"\n}\n```\n\nExample error response:\n```json\n{\n  \"error\": {\n    \"code\": \"TESTER_ALREADY_EXISTS\",\n    \"message\": \"A tester with this customerId already exists for this publisher.\",\n    \"details\": null\n  }\n}\n```"
+      },
+      "response": []
+    },
+    {
+      "name": "Remove Tester",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"publisherId\": \"{{publisherId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/testers/{{customerId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "testers",
+            "{{customerId}}"
+          ]
+        },
+        "description": "**Type:** Proposed Server API\n\n**Description:** Permanently removes a tester from the publisher's tester pool.\n\n**Path - endpoint**\n\n`DELETE /app-direct/testers/{customerId}`\n\n**Path Params**\n\n| Parameter  | Type   | Required | Description       |\n| ---------- | ------ | -------- | ----------------- |\n| customerId | String | Yes      | Tester identifier |\n\n**Request Body**\n\n`{ \"publisherId\": \"67e146348787ea2908a7124d\" }`\n\nNote: `publisherId` is required in the body to scope the delete to the correct publisher — `customerId` alone is not unique across publishers, and there is no auth/token context in this API yet to derive it from.\n\n**Response**\n\n```json\n{\n  \"customerId\": \"player_004\",\n  \"removed\": true\n}\n```\n\n**Business Rule:** the delete is scoped to `(publisherId, customerId)`. The document is hard-deleted from the `testers` collection — there is no `active` flag or soft-deactivate path. If the tester is assigned to an active test release, that assignment is not automatically cleaned up yet (test releases are not implemented).\n\n**Error Response:**\n\n```json\n{\n  \"error\": {\n    \"code\": \"NOT_FOUND\",\n    \"message\": \"Tester player_004 not found for publisher 67e146348787ea2908a7124d\",\n    \"details\": null\n  }\n}\n```\n\n**Error**\n\n| HTTP Status | Error Code  | Condition                                              |\n| ----------- | ----------- | ------------------------------------------------------ |\n| 404         | `NOT_FOUND` | No tester with that `customerId` for that `publisherId` |"
+      },
+      "response": []
+    },
+    {
+      "name": "Get Test Releases",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/test-releases?publisherId={{publisherId}}&page=1&limit=20",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "test-releases"
+          ],
+          "query": [
+            {
+              "key": "publisherId",
+              "value": "{{publisherId}}"
+            },
+            {
+              "key": "page",
+              "value": "1"
+            },
+            {
+              "key": "limit",
+              "value": "20"
+            }
+          ]
+        },
+        "description": "Loads active test releases for the Test Releases table, with pagination. Used on page load.\n\n**Query params:**\n- `publisherId` (string, required): publisher scope.\n- `page` (integer, optional, default 1)\n- `limit` (integer, optional, default 20, max 100)\n\nOnly returns releases with `status: active_testing`. Deactivated releases and other build lifecycle states appear via `GET /app-direct/builds`.\n\nResults are sorted by `createdAt` descending (newest first).\n\n**Example success response:**\n```json\n{\n  \"items\": [\n    {\n      \"versionCode\": 1000003,\n      \"versionName\": \"2.3.0\",\n      \"name\": \"Beta wave 1\",\n      \"status\": \"active_testing\",\n      \"testerCount\": 2,\n      \"createdAt\": \"2026-08-05T13:10:59.207Z\"\n    }\n  ],\n  \"pagination\": { \"page\": 1, \"limit\": 20, \"totalItems\": 1, \"totalPages\": 1 }\n}\n```\n\n`testerCount` is the number of testers assigned to the release (`testers[]` length). Tap a row in the UI to open detail via 'Get Test Release Detail'."
+      },
+      "response": []
+    },
+    {
+      "name": "Create Test Release",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"publisherId\": \"{{publisherId}}\",\n  \"buildId\": \"{{buildId}}\",\n  \"name\": \"{{testReleaseName}}\",\n  \"versionCode\": {{versionCode}},\n  \"testerIds\": [\"player_001\", \"player_002\"]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/test-releases",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "test-releases"
+          ]
+        },
+        "description": "Creates a named test release against an approved build and assigns testers. Persists a document in the `test_releases` collection and moves the target build from `ready_for_testing` to `testing_active`.\n\n**Prerequisites:**\n- Build must exist for `publisherId` + `buildId` + `versionCode` with status `ready_for_testing` (run 'Approve Build' after the build is ready).\n- Every `testerId` must exist in the `testers` collection for this publisher (run 'Add Tester' first). Deleted testers are rejected.\n\n**Request body:**\n```json\n{\n  \"publisherId\": \"67e146348787ea2908a7124d\",\n  \"buildId\": \"67e180e33f623a53c398688f\",\n  \"name\": \"Beta wave 1\",\n  \"versionCode\": 1000003,\n  \"testerIds\": [\"player_001\", \"player_002\"]\n}\n```\n\n**Example success response:**\n```json\n{\n  \"versionCode\": 1000003,\n  \"versionName\": \"2.3.0\",\n  \"name\": \"Beta wave 1\",\n  \"status\": \"ACTIVE_TESTING\",\n  \"createdAt\": \"2026-08-05T13:10:59.207Z\",\n  \"testers\": [\n    { \"customerId\": \"player_001\", \"status\": \"UPDATE_PENDING\" },\n    { \"customerId\": \"player_002\", \"status\": \"UPDATE_PENDING\" }\n  ]\n}\n```\n\nPer-tester install status lives on `test_releases.testers[]` only — not on the `testers` collection document.\n\n**Error responses:**\n\n| HTTP | Code | Condition |\n| ---- | ---- | --------- |\n| 400 | `NO_TESTERS_SELECTED` | `testerIds` is empty |\n| 400 | `TESTER_NOT_FOUND` | One or more testerIds not in the publisher's tester pool (`details.missingIds`) |\n| 404 | `BUILD_NOT_FOUND` | No build matches `publisherId` + `buildId` + `versionCode`, or it's not in `ready_for_testing` |\n| 409 | `MAX_TEST_RELEASES_REACHED` | 30 non-deactivated test releases already exist for this publisher |\n\nExample `BUILD_NOT_FOUND`:\n```json\n{\n  \"error\": {\n    \"code\": \"BUILD_NOT_FOUND\",\n    \"message\": \"Build was not found for this publisher.\",\n    \"details\": null\n  }\n}\n```\n\nExample `TESTER_NOT_FOUND`:\n```json\n{\n  \"error\": {\n    \"code\": \"TESTER_NOT_FOUND\",\n    \"message\": \"One or more testers were not found for this publisher.\",\n    \"details\": { \"missingIds\": [\"player_missing\"] }\n  }\n}\n```"
+      },
+      "response": []
+    },
+    {
+      "name": "Get Test Release Detail",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/test-releases/{{versionCode}}?publisherId={{publisherId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "test-releases",
+            "{{versionCode}}"
+          ],
+          "query": [
+            {
+              "key": "publisherId",
+              "value": "{{publisherId}}"
+            }
+          ]
+        },
+        "description": "Loads a single test release with its assigned testers — used when opening the Test Release detail screen after tapping a row in the Test Releases table.\n\n**Prerequisites:** run 'Create Test Release' first (or have an existing document in `test_releases` for this `publisherId` + `versionCode`).\n\n**Path params:**\n- `versionCode` (integer, required): the build's version code identifying the test release.\n\n**Query params:**\n- `publisherId` (string, required): publisher scope.\n\nPer-tester install status comes from `test_releases.testers[]` — not from `GET /app-direct/testers` (that endpoint returns the publisher's full tester pool, not who is assigned to this release).\n\nIf multiple test releases exist for the same `versionCode`, the most recent by `createdAt` is returned.\n\n**Example success response:**\n```json\n{\n  \"versionCode\": 1000003,\n  \"versionName\": \"2.3.0\",\n  \"name\": \"Beta wave 1\",\n  \"status\": \"ACTIVE_TESTING\",\n  \"createdAt\": \"2026-08-05T13:10:59.207Z\",\n  \"testers\": [\n    {\n      \"customerId\": \"player_001\",\n      \"status\": \"UPDATE_PENDING\",\n      \"statusUpdatedAt\": \"2026-08-05T14:00:00.000Z\"\n    },\n    {\n      \"customerId\": \"player_002\",\n      \"status\": \"INSTALLATION_SUCCESS\",\n      \"statusUpdatedAt\": \"2026-08-05T14:05:00.000Z\"\n    }\n  ]\n}\n```\n\n`status` on the release is `ACTIVE_TESTING` or `DEACTIVATED`. Tester `status` values are the stored enum (`UPDATE_PENDING`, `INSTALLATION_SUCCESS`, etc.). `statusUpdatedAt` maps from `testers[].updatedAt` in MongoDB.\n\n**Example error response:**\n```json\n{\n  \"error\": {\n    \"code\": \"TEST_RELEASE_NOT_FOUND\",\n    \"message\": \"Test release with versionCode 1000003 was not found for this publisher.\",\n    \"details\": null\n  }\n}\n```"
+      },
+      "response": []
+    },
+    {
+      "name": "Add Testers to Release",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"publisherId\": \"{{publisherId}}\",\n  \"testerIds\": [\"player_003\"]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/test-releases/{{versionCode}}/testers",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "test-releases",
+            "{{versionCode}}",
+            "testers"
+          ]
+        },
+        "description": "Adds one or more testers to an existing active test release. Used from the Test Release detail screen.\n\n**Prerequisites:**\n- Run 'Create Test Release' first so a release exists for `publisherId` + `versionCode`.\n- Release must be `active_testing` and its build must be `testing_active`.\n- Every `testerId` must exist in the publisher tester pool (run 'Add Tester' first).\n- Testers already assigned to this release are rejected for the whole request.\n\n**Path params:**\n- `versionCode` (integer, required): build version code identifying the test release.\n\n**Request body:**\n```json\n{\n  \"publisherId\": \"67e146348787ea2908a7124d\",\n  \"testerIds\": [\"player_003\"]\n}\n```\n\n**Example success response:**\n```json\n{\n  \"added\": [\n    { \"customerId\": \"player_003\", \"status\": \"UPDATE_PENDING\" }\n  ]\n}\n```\n\n**Error responses:**\n\n| HTTP | Code | Condition |\n| ---- | ---- | --------- |\n| 400 | `NO_TESTERS_SELECTED` | `testerIds` is empty |\n| 400 | `TESTER_NOT_FOUND` | One or more testerIds not in the publisher pool (`details.missingIds`) |\n| 400 | `TESTER_ALREADY_ASSIGNED` | One or more testerIds already on this release (`details.assignedIds`) |\n| 404 | `TEST_RELEASE_NOT_FOUND` | No release for this publisher + versionCode |\n| 409 | `TEST_RELEASE_NOT_EDITABLE` | Release is deactivated or build is not `testing_active` |"
+      },
+      "response": []
+    },
+    {
+      "name": "Remove Tester from Release",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/test-releases/{{versionCode}}/testers/{{customerId}}?publisherId={{publisherId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "test-releases",
+            "{{versionCode}}",
+            "testers",
+            "{{customerId}}"
+          ],
+          "query": [
+            {
+              "key": "publisherId",
+              "value": "{{publisherId}}"
+            }
+          ]
+        },
+        "description": "Removes a tester from a test release. Used from the Test Release detail screen after confirmation.\n\n**Prerequisites:** run 'Create Test Release' and optionally 'Add Testers to Release' so the tester is assigned to the release.\n\n**Path params:**\n- `versionCode` (integer, required): build version code identifying the test release.\n- `customerId` (string, required): tester to remove from this release.\n\n**Query params:**\n- `publisherId` (string, required): publisher scope.\n\n**Response:** `204 No Content`\n\n**Business rule:** a tester whose per-release status is `INSTALLATION_SUCCESS` cannot be removed.\n\n**Error responses:**\n\n| HTTP | Code | Condition |\n| ---- | ---- | --------- |\n| 404 | `TEST_RELEASE_NOT_FOUND` | No release for this publisher + versionCode |\n| 404 | `NOT_FOUND` | Tester is not assigned to this release |\n| 409 | `TESTER_ALREADY_INSTALLED` | Tester per-release status is `INSTALLATION_SUCCESS` |"
+      },
+      "response": []
+    },
+    {
+      "name": "Mark Test Release as Failed",
+      "request": {
+        "method": "PUT",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/test-releases/{{versionCode}}/fail?publisherId={{publisherId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "test-releases",
+            "{{versionCode}}",
+            "fail"
+          ],
+          "query": [
+            {
+              "key": "publisherId",
+              "value": "{{publisherId}}"
+            }
+          ]
+        },
+        "description": "Marks an active test release as failed and sets the linked build to `testing_failed`. Used from the Test Release detail screen after confirmation.\n\n**Prerequisites:** run 'Create Test Release' first so an active release exists for `publisherId` + `versionCode` with its build in `testing_active`.\n\n**Path params:**\n- `versionCode` (integer, required): build version code identifying the test release.\n\n**Query params:**\n- `publisherId` (string, required): publisher scope.\n\n**Request body:** none.\n\n**Server actions (MongoDB — same request):**\n1. `test_releases`: `status` → `deactivated` (matched by `publisherId + versionCode`, must be `active_testing`).\n2. `builds`: `status` → `testing_failed` (matched by `publisherId + versionCode`, must be `testing_active`).\n\nIf the build update fails after the test release was deactivated, the server rolls the test release back to `active_testing`.\n\n`testers[]` is not modified — pending testers remain `UPDATE_PENDING`; installed testers remain `INSTALLATION_SUCCESS`.\n\n**Example success response:**\n```json\n{\n  \"versionCode\": 1000003,\n  \"testReleaseStatus\": \"DEACTIVATED\",\n  \"buildStatus\": \"TESTING_FAILED\"\n}\n```\n\n**Business rule:** `TESTING_FAILED` is terminal — the build cannot be promoted to a public release afterward. This differs from 'Deactivate Build', which sets the build to `deactivated` (superseded), not `testing_failed`.\n\n**Error responses:**\n\n| HTTP | Code | Condition |\n| ---- | ---- | --------- |\n| 404 | `TEST_RELEASE_NOT_FOUND` | No release for this publisher + versionCode |\n| 409 | `TEST_RELEASE_NOT_EDITABLE` | Test release is already `deactivated` |\n| 409 | `INVALID_BUILD_STATUS` | Linked build is not `testing_active` |\n\nExample **409** (`TEST_RELEASE_NOT_EDITABLE`):\n```json\n{\n  \"error\": {\n    \"code\": \"TEST_RELEASE_NOT_EDITABLE\",\n    \"message\": \"Test release is not active.\",\n    \"details\": null\n  }\n}\n```\n\nExample **409** (`INVALID_BUILD_STATUS`):\n```json\n{\n  \"error\": {\n    \"code\": \"INVALID_BUILD_STATUS\",\n    \"message\": \"Build cannot be marked as failed from status 'ready_for_testing'.\",\n    \"details\": null\n  }\n}\n```\n\nAfter success, `GET /app-direct/test-releases` no longer includes this release (list filters to active releases only). Detail remains reachable via 'Get Test Release Detail' with status `DEACTIVATED`. The Builds row for this `versionCode` shows `testing_failed`."
+      },
+      "response": []
+    },
+    {
+      "name": "Get Public Releases",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/public-releases?publisherId={{publisherId}}&page=1&limit=20",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "public-releases"
+          ],
+          "query": [
+            {
+              "key": "publisherId",
+              "value": "{{publisherId}}"
+            },
+            {
+              "key": "page",
+              "value": "1"
+            },
+            {
+              "key": "limit",
+              "value": "20"
+            }
+          ]
+        },
+        "description": "Loads public releases for the Public Releases table, with pagination. Used on page load.\n\n**Query params:**\n- `publisherId` (string, required): publisher scope.\n- `page` (integer, optional, default 1)\n- `limit` (integer, optional, default 20, max 100)\n\nReturns builds with `status` of `release_active` or `replaced` only.\n\nResults are sorted by `versionCode` descending, then `publicRelease.activatedAt` descending.\n\n**Example success response:**\n```json\n{\n  \"items\": [\n    {\n      \"id\": \"507f1f77bcf86cd799439011\",\n      \"name\": \"Global Launch v2.0\",\n      \"versionCode\": 1000001,\n      \"versionName\": \"2.0.0\",\n      \"status\": \"release_active\",\n      \"activatedAt\": \"2026-06-02T09:00:00Z\"\n    },\n    {\n      \"id\": \"674a1b2c3d4e5f6789012346\",\n      \"name\": \"Initial Launch\",\n      \"versionCode\": 1000000,\n      \"versionName\": \"2.0.0\",\n      \"status\": \"replaced\",\n      \"activatedAt\": \"2026-05-01T09:00:00Z\"\n    }\n  ],\n  \"pagination\": { \"page\": 1, \"limit\": 20, \"totalItems\": 2, \"totalPages\": 1 }\n}\n```\n\n`name` and `activatedAt` come from `publicRelease` and may be null when that subdocument is absent."
+      },
+      "response": [
+        {
+          "name": "Success",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/app-direct/public-releases?publisherId={{publisherId}}&page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["app-direct", "public-releases"],
+              "query": [
+                { "key": "publisherId", "value": "{{publisherId}}" },
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            }
+          },
+          "status": "OK",
+          "code": 200,
+          "_postman_previewlanguage": "json",
+          "header": [{ "key": "Content-Type", "value": "application/json" }],
+          "body": "{\n  \"items\": [\n    {\n      \"id\": \"507f1f77bcf86cd799439011\",\n      \"name\": \"Global Launch v2.0\",\n      \"versionCode\": 1000001,\n      \"versionName\": \"2.0.0\",\n      \"status\": \"release_active\",\n      \"activatedAt\": \"2026-06-02T09:00:00.000Z\"\n    },\n    {\n      \"id\": \"674a1b2c3d4e5f6789012346\",\n      \"name\": \"Initial Launch\",\n      \"versionCode\": 1000000,\n      \"versionName\": \"2.0.0\",\n      \"status\": \"replaced\",\n      \"activatedAt\": \"2026-05-01T09:00:00.000Z\"\n    }\n  ],\n  \"pagination\": { \"page\": 1, \"limit\": 20, \"totalItems\": 2, \"totalPages\": 1 }\n}"
+        }
+      ]
+    },
+    {
+      "name": "Create Public Release",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 201) {",
+              "    const body = pm.response.json();",
+              "    pm.collectionVariables.set('publicReleaseId', body.id);",
+              "    if (pm.environment) {",
+              "        pm.environment.set('publicReleaseId', body.id);",
+              "    }",
+              "    console.log('publicReleaseId set to', body.id);",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"publisherId\": \"{{publisherId}}\",\n  \"name\": \"{{publicReleaseName}}\",\n  \"versionCode\": {{versionCode}},\n  \"updateType\": \"SUGGESTED\",\n  \"distribution\": \"SELECTIVE\",\n  \"countries\": [\"US\", \"GB\"]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/app-direct/public-releases",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-direct",
+            "public-releases"
+          ]
+        },
+        "description": "Promotes a `testing_active` build to `release_active`, writes `publicRelease` on the build document, replaces the previous latest `release_active` build with `replaced`, and finishes any active test releases for the same `versionCode`.\n\n**Prerequisites:**\n- Build must exist for `publisherId` + `versionCode` with status `testing_active` (run 'Create Test Release' first).\n\n**Request body:**\n```json\n{\n  \"publisherId\": \"67e146348787ea2908a7124d\",\n  \"name\": \"Release v1000003\",\n  \"versionCode\": 1000003,\n  \"updateType\": \"SUGGESTED\",\n  \"distribution\": \"SELECTIVE\",\n  \"countries\": [\"US\", \"GB\"]\n}\n```\n\n**MongoDB writes (same request):**\n1. `test_releases`: matching `active_testing` rows → `finished`\n2. `builds`: latest `release_active` for this publisher → `replaced`\n3. `builds`: target build → `release_active` with `publicRelease`:\n```json\n{\n  \"name\": \"Release v1000003\",\n  \"countries\": [\"US\", \"GB\"],\n  \"releaseConfiguration\": {\n    \"message\": \"New features available!\",\n    \"fallbackUrl\": \"https://store.example.com/app\",\n    \"fallbackMessage\": \"Update via the store instead\"\n  },\n  \"activatedAt\": \"2026-08-05T13:10:59.207Z\"\n}\n```\n\n`updateType` and `distribution` are request-validation only and are **not** persisted. Use `\"distribution\": \"GLOBAL\"` with an empty or omitted `countries` array.\n\n**Example success response:**\n```json\n{\n  \"id\": \"507f1f77bcf86cd799439011\",\n  \"name\": \"Release v1000003\",\n  \"versionCode\": 1000003,\n  \"versionName\": \"2.3.0\",\n  \"status\": \"release_active\",\n  \"createdAt\": \"2026-08-05T13:10:59.207Z\"\n}\n```\n\n**Error responses:**\n\n| HTTP | Code | Condition |\n| ---- | ---- | --------- |\n| 400 | `COUNTRIES_REQUIRED` | `distribution = SELECTIVE` and `countries` is empty |\n| 400 | `BUILD_NOT_TESTING` | Build status is not `testing_active` |"
+      },
+      "response": [
+        {
+          "name": "Success",
+          "originalRequest": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"publisherId\": \"{{publisherId}}\",\n  \"name\": \"{{publicReleaseName}}\",\n  \"versionCode\": {{versionCode}},\n  \"updateType\": \"SUGGESTED\",\n  \"distribution\": \"SELECTIVE\",\n  \"countries\": [\"US\", \"GB\"]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/app-direct/public-releases",
+              "host": ["{{baseUrl}}"],
+              "path": ["app-direct", "public-releases"]
+            }
+          },
+          "status": "Created",
+          "code": 201,
+          "_postman_previewlanguage": "json",
+          "header": [{ "key": "Content-Type", "value": "application/json" }],
+          "body": "{\n  \"id\": \"507f1f77bcf86cd799439011\",\n  \"name\": \"Release v1000003\",\n  \"versionCode\": 1000003,\n  \"versionName\": \"2.3.0\",\n  \"status\": \"release_active\",\n  \"createdAt\": \"2026-08-05T13:10:59.207Z\"\n}"
+        },
+        {
+          "name": "COUNTRIES_REQUIRED",
+          "originalRequest": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"publisherId\": \"{{publisherId}}\",\n  \"name\": \"{{publicReleaseName}}\",\n  \"versionCode\": {{versionCode}},\n  \"updateType\": \"SUGGESTED\",\n  \"distribution\": \"SELECTIVE\",\n  \"countries\": []\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/app-direct/public-releases",
+              "host": ["{{baseUrl}}"],
+              "path": ["app-direct", "public-releases"]
+            }
+          },
+          "status": "Bad Request",
+          "code": 400,
+          "_postman_previewlanguage": "json",
+          "header": [{ "key": "Content-Type", "value": "application/json" }],
+          "body": "{\n  \"error\": {\n    \"code\": \"COUNTRIES_REQUIRED\",\n    \"message\": \"Select at least one country.\",\n    \"details\": null\n  }\n}"
+        },
+        {
+          "name": "BUILD_NOT_TESTING",
+          "originalRequest": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"publisherId\": \"{{publisherId}}\",\n  \"name\": \"{{publicReleaseName}}\",\n  \"versionCode\": {{versionCode}},\n  \"updateType\": \"SUGGESTED\",\n  \"distribution\": \"SELECTIVE\",\n  \"countries\": [\"US\", \"GB\"]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/app-direct/public-releases",
+              "host": ["{{baseUrl}}"],
+              "path": ["app-direct", "public-releases"]
+            }
+          },
+          "status": "Bad Request",
+          "code": 400,
+          "_postman_previewlanguage": "json",
+          "header": [{ "key": "Content-Type", "value": "application/json" }],
+          "body": "{\n  \"error\": {\n    \"code\": \"BUILD_NOT_TESTING\",\n    \"message\": \"Build status is not testing_active.\",\n    \"details\": null\n  }\n}"
+        }
+      ]
+    },
+    {
+      "name": "APK Processing Webhook",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"buildId\": \"{{buildId}}\",\n  \"publisherId\": \"{{publisherId}}\",\n  \"platform\": \"{{platform}}\",\n  \"createAt\": \"2026-08-05T13:15:00.207Z\",\n  \"error\": null,\n  \"s3\": {\n    \"bucket\": \"release-distribution-staging\",\n    \"processingKey\": \"{{publisherId}}/processing/app-release.apk\"\n  },\n  \"file\": {\n    \"path\": \"/local/tmp/app-release.apk\",\n    \"name\": \"app-release\",\n    \"fullName\": \"app-release.apk\",\n    \"extension\": \"apk\",\n    \"sizeBytes\": 24583213,\n    \"installationSizeBytes\": 41022976,\n    \"totalSizeBytes\": 65606189,\n    \"sha256\": \"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"\n  },\n  \"distribution\": {\n    \"applicationId\": \"com.publisher.game\",\n    \"versionCode\": 1000003,\n    \"versionName\": \"2.3.0\",\n    \"minSdkVersion\": 24,\n    \"targetSdkVersion\": 34,\n    \"applicationName\": \"My Game\",\n    \"buildVariant\": \"release\",\n    \"permissions\": [\"android.permission.INTERNET\"],\n    \"nativeCodeAbis\": [\"arm64-v8a\", \"armeabi-v7a\"]\n  },\n  \"signers\": [\n    {\n      \"dn\": \"CN=Publisher, O=Publisher Inc\",\n      \"sha256\": \"ab12ab12...\",\n      \"sha1\": \"cd34cd34...\",\n      \"md5\": \"ef56ef56...\"\n    }\n  ],\n  \"tools\": {\n    \"androidSdk\": \"/Users/me/Library/Android/sdk\",\n    \"buildToolsVersion\": \"37.0.0\"\n  }\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{baseUrl}}/app-distribution-manager/webhook/apk-processed",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "app-distribution-manager",
+            "webhook",
+            "apk-processed"
+          ]
+        },
+        "description": "Downstream leg of 'Register Build (Complete Upload)'. In production the processing Lambda calls this; locally, `export-apk-info.sh` (aapt2 dump badging + apksigner verify, run against an APK sitting in a `.../processing/` path) POSTs its result here as its final step.\n\n**Not under `/app-direct`, on purpose:** this is an internal Lambda/job callback, not a dashboard-facing route, so it intentionally lives inside the standard `/app-distribution-manager` prefix — set `baseUrl` here WITH the prefix segment included in the URL (unlike every other request in this collection, which is `/app-direct/*` and excluded from that prefix). This is a separate, dedicated controller (`ApkProcessedWebhookController`) — distinct from the pre-existing, unrelated `POST /app-distribution-manager/versions/webhook/apk-processed` stub already in `src/versions/versions.controller.ts` (untouched, still just logs and returns `{\"message\":\"received\"}`).\n\n**Field name note:** the body uses `createAt`, not `createdAt` — that's the literal field name the export-apk-info.sh script sends today. Kept as-is rather than 'fixed', since renaming it server-side without updating the script would just break the real caller.\n\n**Request body — failure example** (`error` populated instead of `null`; distribution.* becomes null):\n```json\n{\n  \"buildId\": \"{{buildId}}\",\n  \"publisherId\": \"{{publisherId}}\",\n  \"platform\": \"{{platform}}\",\n  \"createAt\": \"2026-08-05T13:15:00.207Z\",\n  \"error\": {\n    \"code\": 3340,\n    \"name\": \"AAPT2_PARSE_FAILED\",\n    \"message\": \"aapt2 ran but mandatory fields could not be parsed from badging output\",\n    \"mandatoryFields\": [\"applicationId\", \"versionCode\", \"versionName\"]\n  },\n  \"distribution\": { \"applicationId\": null, \"versionCode\": null, \"versionName\": null }\n}\n```\n\n**Server actions:**\n- 404 if `buildId` + `publisherId` don't match an existing build (same pattern as 'Register Build (Complete Upload)' and 'Approve Build').\n- Success (`error: null`): writes `applicationId`/`versionCode`/`versionName` from `distribution` onto the build, sets status to `pending_review` (new status — the intermediate 'awaiting reviewer' state between upload processing and 'Approve Build').\n- Failure (`error` populated): sets status to `extraction_failed` (reuses the existing status also used when upload-complete itself fails to enqueue processing).\n- Always returns `200 OK` / `{\"message\":\"received\"}` for any well-formed payload identifying an existing build — a populated `error` means build *processing* failed, not that webhook *delivery* failed.\n- `s3.*`, `file.*`, `signers`, `tools.*`, and the rest of `distribution.*` (minSdkVersion, targetSdkVersion, applicationName, buildVariant, permissions, nativeCodeAbis) are accepted but not persisted anywhere — no schema field exists for them today, so they're validated-and-discarded rather than stored as an opaque blob or new columns.\n\n**Open item — not yet implemented:** `approveBuild` still requires source status `pending_extraction`, not the `pending_review` this webhook now produces. Until that's reconciled, a build that reaches `pending_review` via this webhook cannot yet be approved through 'Approve Build' as currently implemented.\n\nExample response:\n```json\n{ \"message\": \"received\" }\n```"
+      },
+      "response": []
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3040",
+      "description": "ADM host. Unlike other ADM routes, /app-direct/* is excluded from the global 'app-distribution-manager' service prefix, so no prefix is included here. Use the staging/prod host as needed."
+    },
+    {
+      "key": "publisherId",
+      "value": "67e146348787ea2908a7124d",
+      "description": "Publisher identifier (Mongo ObjectId)."
+    },
+    {
+      "key": "platform",
+      "value": "android",
+      "description": "Target platform for the build. Only 'android' is currently supported."
+    },
+    {
+      "key": "buildId",
+      "value": "507f1f77bcf86cd799439011",
+      "description": "UUID returned by 'Request APK Upload URL'. Set this after calling that request."
+    },
+    {
+      "key": "uploadUrl",
+      "value": "",
+      "description": "Presigned S3 PUT URL returned by 'Request APK Upload URL'. Set this after calling that request."
+    },
+    {
+      "key": "customerId",
+      "value": "player_005",
+      "description": "Tester identifier used by the tester endpoints."
+    },
+    {
+      "key": "versionCode",
+      "value": "1000003",
+      "description": "Build versionCode used by test-release and public-release endpoints. Must match an existing build for this publisher."
+    },
+    {
+      "key": "testReleaseName",
+      "value": "Beta wave 1",
+      "description": "Display name for a test release (Create Test Release request body)."
+    },
+    {
+      "key": "publicReleaseName",
+      "value": "Release v1000003",
+      "description": "Display name for a public release (Create Public Release request body)."
+    },
+    {
+      "key": "publicReleaseName",
+      "value": "Release v1000003",
+      "description": "Display name for a public release (Create Public Release request body)."
+    },
+    {
+      "key": "publicReleaseId",
+      "value": "",
+      "description": "Build _id returned by Create Public Release. Set automatically by the request test script."
+    },
+    {
+      "key": "buildCurrentStatus",
+      "value": "testing_active",
+      "description": "Current build status for 'Deactivate Build' request body. Copy from the status field on a GET /app-direct/builds item."
+    }
+  ]
+}

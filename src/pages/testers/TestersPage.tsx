@@ -1,59 +1,115 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
+import { fetchTesters, removeTester } from "../../lib/api";
 import { CirclePlusIcon } from "../../components/icons";
 import { AddTesterDialog } from "./AddTesterDialog";
 import { Breadcrumb } from "../../components/ui/Breadcrumb";
-import { Chip } from "../../components/ui/Chip";
-import { KebabMenu } from "../../components/ui/KebabMenu";
 import {
-  MOCK_TESTERS,
-  TESTER_STATUS_TONES,
-  type Tester,
-} from "./testers-data";
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../../components/ui/dialog";
+import { Button } from "../../components/ui/button";
+import { FormMessage } from "../../components/ui/form";
+import type { Tester } from "./testers-data";
 
-const COLUMNS = ["Customer ID", "Current Version", "Status", "Added"] as const;
+const PAGE_SIZE = 10;
+
+const COLUMNS = ["Customer ID", "Current Version", "Added Date"] as const;
 
 export function TestersPage() {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [testers, setTesters] = useState<Tester[]>([]);
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: PAGE_SIZE,
+    totalItems: 0,
+    totalPages: 1,
+  });
+  const [removeTarget, setRemoveTarget] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
 
-  // Mock fetch; replace with the API call.
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setTesters(MOCK_TESTERS);
+  const loadTesters = useCallback(async (search: string, pageIndex: number) => {
+    setLoading(true);
+    try {
+      const { items, pagination: pag } = await fetchTesters({
+        page: pageIndex + 1,
+        limit: PAGE_SIZE,
+        search: search.trim() || undefined,
+      });
+      setTesters(items);
+      setPagination(pag);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to load testers");
+      setTesters([]);
+      setPagination({
+        page: 1,
+        limit: PAGE_SIZE,
+        totalItems: 0,
+        totalPages: 1,
+      });
+    } finally {
       setLoading(false);
-    }, 900);
-    return () => clearTimeout(timer);
+    }
   }, []);
 
-  function handleAdded(customerId: string) {
-    const newTester: Tester = {
-      customerId,
-      currentVersion: "—",
-      status: "Update Pending",
-      added: new Date().toLocaleDateString("en-GB", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-      }),
-    };
-    setTesters((prev) => [newTester, ...prev]);
+  useEffect(() => {
+    void loadTesters(query, page);
+  }, [query, page, loadTesters]);
+
+  function handleSearchChange(value: string) {
+    setQuery(value);
+    setPage(0);
   }
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return testers;
-    return testers.filter((t) =>
-      [t.customerId, t.currentVersion].some((field) =>
-        field.toLowerCase().includes(q),
-      ),
-    );
-  }, [testers, query]);
+  function changePage(delta: number) {
+    const totalPages = Math.max(1, pagination.totalPages);
+    const next = page + delta;
+    if (next < 0 || next >= totalPages) return;
+    setPage(next);
+  }
+
+  function openRemoveModal(customerId: string) {
+    setRemoveTarget(customerId);
+    setRemoveError(null);
+  }
+
+  function closeRemoveModal() {
+    setRemoveTarget(null);
+    setRemoveError(null);
+  }
+
+  async function handleRemoveConfirm() {
+    if (!removeTarget || actionLoading) return;
+    setActionLoading(true);
+    setRemoveError(null);
+    try {
+      await removeTester(removeTarget);
+      toast.success("Tester removed");
+      closeRemoveModal();
+      await loadTesters(query, page);
+    } catch (err) {
+      setRemoveError(err instanceof Error ? err.message : "Failed to remove tester");
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  const currentPage = pagination.page ?? page + 1;
+  const totalPages = Math.max(1, pagination.totalPages);
+  const totalItems = pagination.totalItems ?? testers.length;
 
   return (
-    <div className="flex h-[calc(100vh-20px)] max-w-[1192px] flex-col p-6 pb-0">
+    <div className="flex min-h-0 flex-1 flex-col p-4 pb-4 md:h-[calc(100vh-20px)] md:max-w-[1192px] md:p-6 md:pb-0">
       <Breadcrumb
         items={[
           { label: "App Direct", onNavigate: () => navigate(-1) },
@@ -61,7 +117,6 @@ export function TestersPage() {
         ]}
       />
 
-      {/* Title + primary action */}
       <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl leading-8 font-semibold text-zinc-900">Testers</h1>
@@ -70,8 +125,7 @@ export function TestersPage() {
           </p>
         </div>
         <AddTesterDialog
-          existingIds={testers.map((t) => t.customerId)}
-          onAdded={handleAdded}
+          onAdded={() => void loadTesters(query, page)}
           trigger={
             <button
               type="button"
@@ -84,21 +138,19 @@ export function TestersPage() {
         />
       </div>
 
-      {/* Search */}
       <div className="mt-5">
         <input
           type="search"
           aria-label="Search testers"
-          placeholder="Search by customer ID"
+          placeholder="Search by Customer ID..."
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          className="h-[30px] w-full rounded-[6px] border border-zinc-200 bg-white px-3 text-sm text-zinc-900 placeholder:text-zinc-500 focus:ring-2 focus:ring-indigo-700/30 focus:outline-none sm:w-[254px]"
+          onChange={(e) => handleSearchChange(e.target.value)}
+          className="h-[30px] w-full rounded-[6px] border border-zinc-200 bg-white px-3 text-sm text-zinc-900 placeholder:text-zinc-500 focus:ring-2 focus:ring-indigo-700/30 focus:outline-none sm:w-[260px]"
         />
       </div>
 
-      {/* Table card */}
-      <div className="mt-4 min-h-0 flex-1 rounded-[10px] border border-zinc-200 bg-white p-6 pt-0">
-        <div className="h-full overflow-auto">
+      <div className="mt-4 flex min-h-0 flex-1 flex-col rounded-[10px] border border-zinc-200 bg-white p-4 pt-0 md:p-6">
+        <div className="hidden min-h-0 flex-1 overflow-auto md:block">
           <table className="w-full min-w-[720px] border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-white">
               <tr>
@@ -111,25 +163,22 @@ export function TestersPage() {
                     {col}
                   </th>
                 ))}
-                <th scope="col" className="h-12 w-[52px] border-b border-zinc-200 px-4">
-                  <span className="sr-only">Actions</span>
+                <th scope="col" className="h-12 border-b border-zinc-200 px-4 text-left font-medium text-zinc-500">
+                  Actions
                 </th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <SkeletonRows />
-              ) : filtered.length === 0 ? (
+              ) : testers.length === 0 ? (
                 <tr>
-                  <td colSpan={COLUMNS.length + 1} className="px-4 py-16 text-center">
-                    <p className="text-sm font-medium text-zinc-900">No testers found</p>
-                    <p className="mt-1 text-sm text-zinc-500">
-                      Try adjusting your search.
-                    </p>
+                  <td colSpan={COLUMNS.length + 1} className="px-4 py-16 text-center text-sm text-zinc-500">
+                    No testers found.
                   </td>
                 </tr>
               ) : (
-                filtered.map((tester) => (
+                testers.map((tester) => (
                   <tr
                     key={tester.customerId}
                     className="transition-colors duration-100 hover:bg-zinc-50"
@@ -138,26 +187,19 @@ export function TestersPage() {
                       {tester.customerId}
                     </td>
                     <td className="h-[52px] max-w-[209px] truncate border-b border-zinc-200 px-4 text-zinc-900">
-                      {tester.currentVersion}
-                    </td>
-                    <td className="h-[52px] border-b border-zinc-200 px-4">
-                      <Chip
-                        label={tester.status}
-                        tone={TESTER_STATUS_TONES[tester.status]}
-                      />
+                      {tester.currentVersion.trim() || "--"}
                     </td>
                     <td className="h-[52px] border-b border-zinc-200 px-4 whitespace-nowrap text-zinc-900">
                       {tester.added}
                     </td>
-                    <td className="h-[52px] border-b border-zinc-200 px-2">
-                      <KebabMenu
-                        label={`Actions for tester ${tester.customerId}`}
-                        items={[
-                          { label: "View details", onSelect: () => {} },
-                          { label: "Send update reminder", onSelect: () => {} },
-                          { label: "Remove tester", onSelect: () => {} },
-                        ]}
-                      />
+                    <td className="h-[52px] border-b border-zinc-200 px-4">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => openRemoveModal(tester.customerId)}
+                      >
+                        Remove Tester
+                      </Button>
                     </td>
                   </tr>
                 ))
@@ -165,22 +207,114 @@ export function TestersPage() {
             </tbody>
           </table>
         </div>
+
+        <div className="flex flex-col gap-3 py-4 md:hidden">
+          {loading ? (
+            <SkeletonCards />
+          ) : testers.length === 0 ? (
+            <div className="py-12 text-center text-sm text-zinc-500">No testers found.</div>
+          ) : (
+            testers.map((tester) => (
+              <div
+                key={tester.customerId}
+                className="rounded-[10px] border border-zinc-200 p-4"
+              >
+                <p className="text-sm font-medium text-zinc-900">{tester.customerId}</p>
+                <p className="mt-1 text-sm text-zinc-500">
+                  Version {tester.currentVersion.trim() || "--"} · Added {tester.added}
+                </p>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="mt-3"
+                  onClick={() => openRemoveModal(tester.customerId)}
+                >
+                  Remove Tester
+                </Button>
+              </div>
+            ))
+          )}
+        </div>
+
+        {!loading && (
+          <nav
+            aria-label="Testers pagination"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-zinc-200 py-3 text-sm text-zinc-500"
+          >
+            <span aria-live="polite">
+              Page {currentPage} of {totalPages} · {totalItems} testers
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={currentPage <= 1}
+              onClick={() => changePage(-1)}
+            >
+              Prev
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={currentPage >= totalPages}
+              onClick={() => changePage(1)}
+            >
+              Next
+            </Button>
+          </nav>
+        )}
       </div>
+
+      <Dialog open={removeTarget != null} onOpenChange={(open) => !open && closeRemoveModal()}>
+        <DialogContent size="sm" closeLabel="Close remove tester confirmation">
+          <DialogHeader>
+            <DialogTitle>Remove Tester</DialogTitle>
+            <DialogDescription>
+              Permanently remove tester <strong>{removeTarget}</strong> from the pool.
+              This cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <FormMessage>{removeError}</FormMessage>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="secondary" disabled={actionLoading}>Cancel</Button>
+            </DialogClose>
+            <Button
+              variant="destructive"
+              disabled={actionLoading}
+              onClick={() => void handleRemoveConfirm()}
+            >
+              Remove Tester
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
-/** Skeleton rows with the same cell heights so the layout never shifts. */
+function SkeletonCards() {
+  return (
+    <>
+      {Array.from({ length: 4 }, (_, i) => (
+        <div key={i} className="rounded-[10px] border border-zinc-200 p-4">
+          <div className="h-4 w-40 animate-pulse rounded bg-zinc-100" />
+          <div className="mt-2 h-4 w-32 animate-pulse rounded bg-zinc-100" />
+        </div>
+      ))}
+    </>
+  );
+}
+
 function SkeletonRows() {
   return (
     <>
       {Array.from({ length: 6 }, (_, row) => (
         <tr key={row}>
-          {Array.from({ length: 5 }, (_, col) => (
+          {Array.from({ length: 4 }, (_, col) => (
             <td key={col} className="h-[52px] border-b border-zinc-200 px-4">
               <div
                 className={`h-4 animate-pulse rounded bg-zinc-100 ${
-                  col === 4 ? "w-4" : col === 2 ? "w-20 rounded-full" : "w-24"
+                  col === 3 ? "w-20" : "w-24"
                 }`}
               />
             </td>

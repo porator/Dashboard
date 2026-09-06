@@ -109,7 +109,7 @@ const STORE: StoredCredential[] = [
     value: "pt_live_2b7d54f0c9a14e3fbb8072d61c9f5a8e",
     status: CredentialStatus.ACTIVE,
     createdBy: "Appcharge",
-    createdAt: "Mar 13, 2026",
+    createdAt: "Mar 13, 2026 09:00",
   },
   {
     id: "cred_checkout_1",
@@ -118,7 +118,7 @@ const STORE: StoredCredential[] = [
     value: "pk_live_masked_placeholder_value",
     status: CredentialStatus.ACTIVE,
     createdBy: "Appcharge",
-    createdAt: "Mar 13, 2026",
+    createdAt: "Mar 13, 2026 09:00",
   },
   {
     id: "cred_main_1",
@@ -127,7 +127,7 @@ const STORE: StoredCredential[] = [
     value: "sk_live_masked_placeholder_value",
     status: CredentialStatus.ACTIVE,
     createdBy: "Appcharge",
-    createdAt: "Mar 13, 2026",
+    createdAt: "Mar 13, 2026 09:00",
   },
 ];
 
@@ -143,7 +143,13 @@ function randomBody(length: number): string {
 }
 
 function todayLabel(): string {
-  return new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const d = new Date();
+  const date = d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const time = [
+    String(d.getHours()).padStart(2, "0"),
+    String(d.getMinutes()).padStart(2, "0"),
+  ].join(":");
+  return `${date} ${time}`;
 }
 
 export function maskValue(plaintext: string): string {

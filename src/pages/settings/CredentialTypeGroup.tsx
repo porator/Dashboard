@@ -41,7 +41,7 @@ export function CredentialTypeGroup({
   const showGenerate = editable && !atLimit;
 
   return (
-    <div className="flex flex-col gap-4 px-9 py-8">
+    <div className="flex flex-col gap-4 px-4 py-6 md:px-9 md:py-8">
       <div className="flex items-start justify-between gap-3">
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2">
@@ -68,7 +68,7 @@ export function CredentialTypeGroup({
         )}
       </div>
 
-      <div className="flex items-start gap-8">
+      <div className="flex flex-col gap-4 md:flex-row md:items-start md:gap-8">
         <div className="flex w-full min-w-0 max-w-[560px] flex-col gap-5">
           {isEmpty && editable ? (
             <div className="flex h-10 items-center rounded-md border border-dashed border-input-token bg-zinc-50/60 px-3">
@@ -92,6 +92,7 @@ export function CredentialTypeGroup({
             variant={isEmpty ? "default" : "secondary"}
             disabled={generating}
             onClick={() => onGenerate(meta.type)}
+            className="w-full shrink-0 md:w-auto"
           >
             <CirclePlusIcon aria-hidden className="h-4 w-4" />
             {generating ? "Generating…" : "Generate New"}

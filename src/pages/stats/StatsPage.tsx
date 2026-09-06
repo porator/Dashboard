@@ -87,7 +87,7 @@ export function StatsPage() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-20px)] max-w-[1192px] flex-col overflow-y-auto p-6">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 md:h-[calc(100vh-20px)] md:max-w-[1192px] md:p-6">
       <StatsHeader
         range={range}
         onRangeChange={(v) => updateParam("range", v === DEFAULT_RANGE ? null : v)}

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { COUNTRY_OPTIONS } from "../../lib/api/countries";
 
 export const createReleaseSchema = z
   .object({
@@ -20,30 +21,4 @@ export const createReleaseSchema = z
 
 export type CreateReleaseValues = z.output<typeof createReleaseSchema>;
 
-export const COUNTRY_OPTIONS = [
-  "Australia",
-  "Austria",
-  "Belgium",
-  "Brazil",
-  "Canada",
-  "Denmark",
-  "Finland",
-  "France",
-  "Germany",
-  "India",
-  "Israel",
-  "Italy",
-  "Japan",
-  "Mexico",
-  "Netherlands",
-  "New Zealand",
-  "Norway",
-  "Poland",
-  "Portugal",
-  "South Korea",
-  "Spain",
-  "Sweden",
-  "Switzerland",
-  "United Kingdom",
-  "United States",
-].map((name) => ({ value: name, label: name }));
+export { COUNTRY_OPTIONS };

@@ -111,7 +111,7 @@ export function CredentialsSection() {
 
   return (
     <section className="w-full max-w-[1144px] rounded-[10px] border border-zinc-200 bg-white">
-      <div className="px-9 py-8">
+      <div className="px-4 py-6 md:px-9 md:py-8">
         <h2 className="text-xl leading-7 font-semibold text-zinc-900">Credentials</h2>
         <p className="mt-1.5 text-base leading-6 text-zinc-500">
           {ffOn
@@ -124,7 +124,7 @@ export function CredentialsSection() {
         {loadState === "loading" && <GroupSkeletons />}
 
         {loadState === "error" && (
-          <div className="flex flex-col items-start gap-3 px-9 py-10">
+          <div className="flex flex-col items-start gap-3 px-4 py-8 md:px-9 md:py-10">
             <div>
               <p className="text-sm font-medium text-zinc-900">Couldn't load credentials.</p>
               <p className="mt-1 text-sm text-zinc-500">Something went wrong. Try again.</p>
@@ -172,7 +172,7 @@ function GroupSkeletons() {
   return (
     <>
       {Array.from({ length: 3 }, (_, i) => (
-        <div key={i} className="flex flex-col gap-4 px-9 py-8">
+        <div key={i} className="flex flex-col gap-4 px-4 py-6 md:px-9 md:py-8">
           <div className="flex flex-col gap-2">
             <Skeleton className="h-4 w-32" />
             <Skeleton className="h-3 w-64" />

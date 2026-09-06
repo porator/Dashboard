@@ -1,6 +1,7 @@
 import { NavLink, useLocation } from "react-router-dom";
 import { ChevronDownIcon } from "../icons";
 import type { NavSection } from "./nav-config";
+import { useSidebar } from "./SidebarContext";
 
 interface SidebarSectionProps {
   section: NavSection;
@@ -17,6 +18,7 @@ interface SidebarSectionProps {
  */
 export function SidebarSection({ section, expanded, onToggle }: SidebarSectionProps) {
   const { pathname } = useLocation();
+  const { closeMobile } = useSidebar();
   // When an expanded section contains the active page, the child's highlight
   // is enough — the header drops its selected (accent) state.
   const containsActive = section.children.some((child) =>
@@ -59,6 +61,7 @@ export function SidebarSection({ section, expanded, onToggle }: SidebarSectionPr
                 <NavLink
                   to={child.path}
                   tabIndex={expanded ? 0 : -1}
+                  onClick={closeMobile}
                   className={({ isActive }) =>
                     `flex h-7 w-full items-center gap-2 rounded-[8px] px-2 transition-colors duration-150 ${
                       isActive

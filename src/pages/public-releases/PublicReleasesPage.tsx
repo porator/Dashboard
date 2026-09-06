@@ -1,43 +1,14 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
+import { fetchBuilds, fetchPublicReleases } from "../../lib/api";
 import { CirclePlusIcon } from "../../components/icons";
 import { Breadcrumb } from "../../components/ui/Breadcrumb";
 import { Chip } from "../../components/ui/Chip";
+import { KebabMenu } from "../../components/ui/KebabMenu";
 import { CreatePublicReleaseDialog } from "./CreatePublicReleaseDialog";
-import type { CreateReleaseValues } from "./create-release-schema";
-
-type ReleaseStatus = "Live" | "Rolling Out" | "Completed";
-
-const STATUS_TONES: Record<ReleaseStatus, string> = {
-  Live: "bg-green-500/20 text-green-600",
-  "Rolling Out": "bg-blue-500/20 text-blue-500",
-  Completed: "bg-zinc-500/20 text-zinc-500",
-};
-
-interface PublicRelease {
-  id: string;
-  name: string;
-  build: string;
-  updateType: string;
-  distribution: string;
-  status: ReleaseStatus;
-  created: string;
-}
-
-const BUILD_OPTIONS = [
-  { value: "3.5.0 (#148)", label: "3.5.0 (#148)" },
-  { value: "3.4.9 (#147)", label: "3.4.9 (#147)" },
-  { value: "3.4.2 (#142)", label: "3.4.2 (#142)" },
-  { value: "3.4.1 (#141)", label: "3.4.1 (#141)" },
-  { value: "3.3.9 (#137)", label: "3.3.9 (#137)" },
-];
-
-/* Mock data; swap for the API result. */
-const MOCK_RELEASES: PublicRelease[] = [
-  { id: "pub_01", name: "Spring rollout", build: "3.4.2 (#142)", updateType: "Suggested", distribution: "Global", status: "Live", created: "20/04/2026" },
-  { id: "pub_02", name: "EU compliance update", build: "3.4.1 (#141)", updateType: "Forced", distribution: "Selective (8 countries)", status: "Completed", created: "02/04/2026" },
-  { id: "pub_03", name: "Winter promo", build: "3.3.9 (#137)", updateType: "Suggested", distribution: "Global", status: "Completed", created: "20/01/2026" },
-];
+import { EditPublicReleaseDialog } from "./EditPublicReleaseDialog";
+import { STATUS_TONES, type PublicRelease } from "./public-releases-data";
 
 const COLUMNS = ["Release Name", "Build", "Update Type", "Distribution", "Status", "Created"];
 
@@ -45,37 +16,44 @@ export function PublicReleasesPage() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [releases, setReleases] = useState<PublicRelease[]>([]);
+  const [buildOptions, setBuildOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [editingRelease, setEditingRelease] = useState<PublicRelease | null>(null);
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setReleases(MOCK_RELEASES);
+  const loadReleases = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { items } = await fetchPublicReleases({ page: 1, limit: 100 });
+      setReleases(items);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to load public releases");
+      setReleases([]);
+    } finally {
       setLoading(false);
-    }, 900);
-    return () => clearTimeout(timer);
+    }
   }, []);
 
-  function handleCreated(values: CreateReleaseValues) {
-    const newRelease: PublicRelease = {
-      id: `pub_${Math.abs(values.releaseName.length * 7919 + releases.length)}`,
-      name: values.releaseName,
-      build: values.build,
-      updateType: values.updateType,
-      distribution:
-        values.distribution === "Global"
-          ? "Global"
-          : `Selective (${values.countries.length} ${values.countries.length === 1 ? "country" : "countries"})`,
-      status: "Rolling Out",
-      created: new Date().toLocaleDateString("en-GB", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-      }),
-    };
-    setReleases((prev) => [newRelease, ...prev]);
-  }
+  const loadBuildOptions = useCallback(async () => {
+    try {
+      const { items } = await fetchBuilds({ page: 1, limit: 100 });
+      const eligible = items.filter((b) => b.status === "Testing Active");
+      setBuildOptions(
+        eligible.map((b) => ({
+          value: `${b.versionName} (${b.versionCode})`,
+          label: `${b.versionName} (${b.versionCode})`,
+        })),
+      );
+    } catch {
+      setBuildOptions([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadReleases();
+    void loadBuildOptions();
+  }, [loadReleases, loadBuildOptions]);
 
   return (
-    <div className="flex h-[calc(100vh-20px)] max-w-[1192px] flex-col p-6 pb-0">
+    <div className="flex min-h-0 flex-1 flex-col p-4 pb-4 md:h-[calc(100vh-20px)] md:max-w-[1192px] md:p-6 md:pb-0">
       <Breadcrumb
         items={[
           { label: "App Direct", onNavigate: () => navigate(-1) },
@@ -91,8 +69,11 @@ export function PublicReleasesPage() {
           </p>
         </div>
         <CreatePublicReleaseDialog
-          buildOptions={BUILD_OPTIONS}
-          onCreated={handleCreated}
+          buildOptions={buildOptions}
+          onCreated={() => {
+            void loadReleases();
+            void loadBuildOptions();
+          }}
           trigger={
             <button
               type="button"
@@ -105,8 +86,8 @@ export function PublicReleasesPage() {
         />
       </div>
 
-      <div className="mt-5 min-h-0 flex-1 rounded-[10px] border border-zinc-200 bg-white p-6 pt-0">
-        <div className="h-full overflow-auto">
+      <div className="mt-5 min-h-0 flex-1 rounded-[10px] border border-zinc-200 bg-white p-4 pt-0 md:p-6">
+        <div className="hidden h-full overflow-auto md:block">
           <table className="w-full min-w-[820px] border-collapse text-sm">
             <thead className="sticky top-0 z-10 bg-white">
               <tr>
@@ -119,11 +100,20 @@ export function PublicReleasesPage() {
                     {col}
                   </th>
                 ))}
+                <th scope="col" className="h-12 w-[52px] border-b border-zinc-200 px-4">
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <SkeletonRows />
+              ) : releases.length === 0 ? (
+                <tr>
+                  <td colSpan={COLUMNS.length + 1} className="px-4 py-16 text-center">
+                    <p className="text-sm font-medium text-zinc-900">No public releases yet</p>
+                  </td>
+                </tr>
               ) : (
                 releases.map((release) => (
                   <tr key={release.id} className="transition-colors duration-100 hover:bg-zinc-50">
@@ -145,14 +135,74 @@ export function PublicReleasesPage() {
                     <td className="h-[52px] border-b border-zinc-200 px-4 whitespace-nowrap text-zinc-900">
                       {release.created}
                     </td>
+                    <td className="h-[52px] border-b border-zinc-200 px-2">
+                      <KebabMenu
+                        label={`Actions for ${release.name}`}
+                        items={[{ label: "Edit", onSelect: () => setEditingRelease(release) }]}
+                      />
+                    </td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
         </div>
+
+        <div className="flex flex-col gap-3 py-4 md:hidden">
+          {loading ? (
+            <SkeletonCards />
+          ) : releases.length === 0 ? (
+            <div className="py-12 text-center">
+              <p className="text-sm font-medium text-zinc-900">No public releases yet</p>
+            </div>
+          ) : (
+            releases.map((release) => (
+              <div
+                key={release.id}
+                className="flex items-start gap-2 rounded-[10px] border border-zinc-200 p-4"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-zinc-900">{release.name}</p>
+                  <p className="mt-1 text-sm text-zinc-500">
+                    {release.build} · {release.created}
+                  </p>
+                  <p className="mt-1 text-sm text-zinc-500">
+                    {release.updateType} · {release.distribution}
+                  </p>
+                  <div className="mt-2">
+                    <Chip label={release.status} tone={STATUS_TONES[release.status]} />
+                  </div>
+                </div>
+                <KebabMenu
+                  label={`Actions for ${release.name}`}
+                  items={[{ label: "Edit", onSelect: () => setEditingRelease(release) }]}
+                />
+              </div>
+            ))
+          )}
+        </div>
       </div>
+
+      <EditPublicReleaseDialog
+        release={editingRelease}
+        onOpenChange={(open) => !open && setEditingRelease(null)}
+        onSaved={() => void loadReleases()}
+      />
     </div>
+  );
+}
+
+function SkeletonCards() {
+  return (
+    <>
+      {Array.from({ length: 3 }, (_, i) => (
+        <div key={i} className="rounded-[10px] border border-zinc-200 p-4">
+          <div className="h-4 w-36 animate-pulse rounded bg-zinc-100" />
+          <div className="mt-2 h-4 w-48 animate-pulse rounded bg-zinc-100" />
+          <div className="mt-3 h-6 w-20 animate-pulse rounded-full bg-zinc-100" />
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -161,11 +211,11 @@ function SkeletonRows() {
     <>
       {Array.from({ length: 3 }, (_, row) => (
         <tr key={row}>
-          {Array.from({ length: 6 }, (_, col) => (
+          {Array.from({ length: 7 }, (_, col) => (
             <td key={col} className="h-[52px] border-b border-zinc-200 px-4">
               <div
                 className={`h-4 animate-pulse rounded bg-zinc-100 ${
-                  col === 4 ? "w-20 rounded-full" : "w-24"
+                  col === 6 ? "w-4" : col === 4 ? "w-20 rounded-full" : "w-24"
                 }`}
               />
             </td>

@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
+import { ApiError, createPublicRelease, parseVersionCodeFromBuildLabel } from "../../lib/api";
 import { Button } from "../../components/ui/button";
 import {
   Dialog,
@@ -26,19 +27,24 @@ import {
 } from "./create-release-schema";
 
 interface CreatePublicReleaseDialogProps {
-  trigger: ReactNode;
-  /** Builds available to release, e.g. { value: "#142", label: "3.4.2 (#142)" } */
+  trigger?: ReactNode;
   buildOptions: SelectOption[];
-  /** Called after a successful create so the releases table can refresh. */
-  onCreated: (values: CreateReleaseValues) => void;
+  onCreated: () => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  defaultValues?: Partial<Pick<CreateReleaseValues, "releaseName" | "build">>;
 }
 
 export function CreatePublicReleaseDialog({
   trigger,
   buildOptions,
   onCreated,
+  open: openProp,
+  onOpenChange: onOpenChangeProp,
+  defaultValues,
 }: CreatePublicReleaseDialogProps) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = openProp ?? internalOpen;
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -66,25 +72,48 @@ export function CreatePublicReleaseDialog({
 
   function handleOpenChange(next: boolean) {
     if (!next && submitting) return;
-    setOpen(next);
-    if (!next) {
-      reset();
-      setSubmitError(null);
+    if (next) {
+      reset({
+        releaseName: defaultValues?.releaseName ?? "",
+        build: defaultValues?.build ?? "",
+        updateType: "Suggested",
+        distribution: "Selective",
+        countries: [],
+      });
     }
+    setInternalOpen(next);
+    onOpenChangeProp?.(next);
+    if (!next) setSubmitError(null);
   }
 
   async function onSubmit(values: CreateReleaseValues) {
+    if (submitting) return;
     setSubmitError(null);
     setSubmitting(true);
     try {
-      // Mock API; swap for the real create-release endpoint.
-      await new Promise((resolve) => setTimeout(resolve, 900));
-      onCreated(values);
+      const versionCode = parseVersionCodeFromBuildLabel(values.build);
+      const updateType = values.updateType === "Forced" ? "FORCED" : "SUGGESTED";
+      const dist = values.distribution === "Global" ? "GLOBAL" : "SELECTIVE";
+      await createPublicRelease({
+        name: values.releaseName,
+        versionCode,
+        updateType,
+        distribution: dist,
+        ...(dist === "SELECTIVE" ? { countries: values.countries } : {}),
+      });
+      onCreated();
       toast.success("Public release created successfully");
-      setOpen(false);
+      setInternalOpen(false);
+      onOpenChangeProp?.(false);
       reset();
-    } catch {
-      setSubmitError("Could not create the release. Please try again.");
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "COUNTRIES_REQUIRED") {
+        setSubmitError("Select at least one country");
+      } else if (err instanceof ApiError && err.code === "BUILD_NOT_TESTING") {
+        setSubmitError("Build must be in Testing Active status before it can be released.");
+      } else {
+        setSubmitError(err instanceof Error ? err.message : "Could not create the release.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -92,7 +121,7 @@ export function CreatePublicReleaseDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
+      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
       <DialogContent
         dismissable={!submitting}
         closeLabel="Close create release dialog"
@@ -120,7 +149,6 @@ export function CreatePublicReleaseDialog({
               required
               disabled={submitting}
               aria-invalid={!!errors.releaseName}
-              aria-describedby={errors.releaseName ? "release-name-error" : undefined}
               {...nameField}
               ref={(el) => {
                 nameField.ref(el);
@@ -142,17 +170,12 @@ export function CreatePublicReleaseDialog({
                   placeholder="Select a build..."
                   disabled={submitting}
                   aria-invalid={!!errors.build}
-                  aria-describedby={errors.build ? "release-build-error" : undefined}
                 />
               )}
             />
           </FormField>
 
-          <FormField
-            label="Update type"
-            htmlFor="update-type"
-            error={errors.updateType?.message}
-          >
+          <FormField label="Update type" htmlFor="update-type" error={errors.updateType?.message}>
             <Controller
               control={control}
               name="updateType"
@@ -171,11 +194,7 @@ export function CreatePublicReleaseDialog({
             />
           </FormField>
 
-          <FormField
-            label="Distribution"
-            htmlFor="distribution"
-            error={errors.distribution?.message}
-          >
+          <FormField label="Distribution" htmlFor="distribution" error={errors.distribution?.message}>
             <Controller
               control={control}
               name="distribution"
@@ -195,11 +214,7 @@ export function CreatePublicReleaseDialog({
           </FormField>
 
           {distribution === "Selective" && (
-            <FormField
-              label="Countries"
-              htmlFor="release-countries"
-              error={errors.countries?.message}
-            >
+            <FormField label="Countries" htmlFor="release-countries" error={errors.countries?.message}>
               <Controller
                 control={control}
                 name="countries"
@@ -212,9 +227,6 @@ export function CreatePublicReleaseDialog({
                     placeholder="Select countries..."
                     disabled={submitting}
                     aria-invalid={!!errors.countries}
-                    aria-describedby={
-                      errors.countries ? "release-countries-error" : undefined
-                    }
                   />
                 )}
               />
@@ -229,9 +241,13 @@ export function CreatePublicReleaseDialog({
                 Cancel
               </Button>
             </DialogClose>
-            <Button type="submit" disabled={submitting}>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-[6px] bg-success px-4 text-sm leading-5 font-medium text-white transition-colors duration-150 hover:bg-green-700 disabled:pointer-events-none disabled:opacity-50"
+            >
               {submitting ? "Creating..." : "Release"}
-            </Button>
+            </button>
           </DialogFooter>
         </form>
       </DialogContent>

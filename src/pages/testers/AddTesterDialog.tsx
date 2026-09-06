@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { toast } from "sonner";
+import { addTester } from "../../lib/api";
 import { Button } from "../../components/ui/button";
 import {
   Dialog,
@@ -17,28 +18,11 @@ import { Input } from "../../components/ui/input";
 
 interface AddTesterDialogProps {
   trigger: ReactNode;
-  /** Existing customer IDs, used for duplicate detection. */
-  existingIds: string[];
   /** Called after a successful add so the Testers table can refresh. */
-  onAdded: (customerId: string) => void;
+  onAdded: () => void;
 }
 
-/** Mock API; swap for the real endpoint. Rejects with user-facing messages. */
-function addTesterRequest(customerId: string, existingIds: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    setTimeout(() => {
-      if (existingIds.some((id) => id.toLowerCase() === customerId.toLowerCase())) {
-        reject(new Error("Tester already exists."));
-      } else if (!/^cus_[a-z0-9]{4,}$/i.test(customerId)) {
-        reject(new Error("Customer ID not found."));
-      } else {
-        resolve();
-      }
-    }, 800);
-  });
-}
-
-export function AddTesterDialog({ trigger, existingIds, onAdded }: AddTesterDialogProps) {
+export function AddTesterDialog({ trigger, onAdded }: AddTesterDialogProps) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +30,7 @@ export function AddTesterDialog({ trigger, existingIds, onAdded }: AddTesterDial
   const inputRef = useRef<HTMLInputElement>(null);
 
   function handleOpenChange(next: boolean) {
-    if (!next && loading) return; // no dismissal mid-request
+    if (!next && loading) return;
     setOpen(next);
     if (!next) {
       setValue("");
@@ -59,21 +43,20 @@ export function AddTesterDialog({ trigger, existingIds, onAdded }: AddTesterDial
     if (loading) return;
     const customerId = value.trim();
     if (!customerId) {
-      setError("Customer ID is required.");
+      setError("Customer ID is required");
       return;
     }
     setError(null);
     setLoading(true);
     try {
-      await addTesterRequest(customerId, existingIds);
-      onAdded(customerId);
-      toast.success("Tester added successfully");
+      await addTester(customerId);
+      onAdded();
+      toast.success("Tester added");
       setOpen(false);
       setValue("");
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Something went wrong.";
+      const message = err instanceof Error ? err.message : "Failed to add tester";
       setError(message);
-      toast.error(message);
     } finally {
       setLoading(false);
     }
@@ -92,18 +75,18 @@ export function AddTesterDialog({ trigger, existingIds, onAdded }: AddTesterDial
         }}
       >
         <DialogHeader>
-          <DialogTitle>Add tester</DialogTitle>
-          <DialogDescription>
-            Enter the Customer ID to add to your testing pool.
+          <DialogTitle>Add Tester</DialogTitle>
+          <DialogDescription className="sr-only">
+            Add a tester to your pool by Customer ID.
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
-          <FormField label="Customer ID" htmlFor="customer-id" error={error ?? undefined}>
+          <FormField label="Customer ID *" htmlFor="customer-id" error={error ?? undefined}>
             <Input
               ref={inputRef}
               id="customer-id"
-              placeholder="cus_xxx"
+              placeholder="Enter Customer ID"
               required
               value={value}
               onChange={(e) => {
